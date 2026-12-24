@@ -1205,7 +1205,10 @@ def sheet(args):
     for row in rows:
         if row["state"] == "FAIL":
             print("\n".join(points([row])) + "\n")
-    print("\n".join(["**A person must look at this:**\n", *listed] if listed else ["Nothing special for a person to look at."]))
+    if listed:
+        print("\n".join(["**A person must look at this:**\n", *listed]))
+    elif report["passed"]:
+        print("Nothing special for a person to look at.")
     print("\n**Checked:** " + "; ".join(f"{row['check']} ({row['text']})" for row in rows if row["state"] == "ok"))
     return 0
 

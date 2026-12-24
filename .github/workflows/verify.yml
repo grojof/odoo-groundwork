@@ -60,6 +60,7 @@ jobs:
           POSTGRES_DB: odoo
     env:
       PIPX_BIN_DIR: /usr/local/bin
+      UV_PYTHON_BIN_DIR: /usr/local/bin
     outputs:
       sheet: ${{ steps.sheet.outputs.sheet }}
     steps:
@@ -78,8 +79,11 @@ jobs:
           curl -fsSL --retry 3 "https://raw.githubusercontent.com/$SOURCE/kit/bin/odoo-verify" -o /usr/local/bin/odoo-verify
           chmod +x /usr/local/bin/odoo-verify
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          pipx install pre-commit
-          pipx install whool
+          for tool in pre-commit whool uv; do pipx install "$tool"; done
+          # The hooks may ask for another Python than the one of Odoo.
+          for python in $(grep -hoE '\bpython3\.[0-9]+' .pre-commit-config.yaml | sort -u); do
+            command -v "$python" || uv python install "${python#python}"
+          done
       - name: Install what the modules need
         env:
           FOLDERS: ${{ needs.contract.outputs.folders }}
@@ -101,6 +105,13 @@ jobs:
           cat /tmp/sheet.md >> "$GITHUB_STEP_SUMMARY"
           end="end-$(cat /proc/sys/kernel/random/uuid)"
           { echo "sheet<<$end"; head -c 60000 /tmp/sheet.md; echo; echo "$end"; } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: odoo-verify-logs
+          path: .git/odoo-verify/logs
+          include-hidden-files: true
+          if-no-files-found: ignore
 
   # Can write in the pull request, so it runs nothing from it.
   comment:
