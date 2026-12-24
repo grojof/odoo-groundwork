@@ -1137,7 +1137,7 @@ GUIDE = """
 - Before you say that a change is finished, run `odoo-verify`. While you work, `odoo-verify --quick`. It can take several
   minutes: give the command a timeout of 10 minutes.
 - Fix what fails, or explain it to the person. Show them the `review` lines. Only a person adds to `accepted_loss`.
-- If you open a pull request, put the output of `odoo-verify sheet` in its description.
+- If you open a pull request, put the output of `odoo-verify sheet` in its description, unless GitHub already runs it.
 """
 
 

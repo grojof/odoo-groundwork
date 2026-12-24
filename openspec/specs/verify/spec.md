@@ -128,3 +128,23 @@ of the files.
 
 - **WHEN** Claude finishes and the last result has review lines
 - **THEN** the person sees them without asking
+
+### Requirement: Who sees what
+
+The full check SHALL list for review the menus, actions, views, elements of views and fields that existed before the
+change and whose groups are different after it, with the groups before and after.
+
+#### Scenario: An inheriting view opens a field to everyone
+
+- **WHEN** a change removes, from another view, the groups of a field that only some people saw
+- **THEN** the result names the field, the view, who saw it before and who sees it now
+
+### Requirement: Continuous integration
+
+With `--ci` the command SHALL fail when a hook corrects a file, because the correction is not in what was committed, and
+SHALL accept a PostgreSQL on another machine.
+
+#### Scenario: Badly formatted file in a pull request
+
+- **WHEN** a hook corrects a committed file
+- **THEN** the check fails and names the file
