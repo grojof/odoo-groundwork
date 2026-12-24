@@ -6,4 +6,5 @@
 - Nothing enters `kit/` until the benchmark or a real failure shows that it is needed.
 - Checks: `pytest`, `ruff check .`, `openspec validate --specs`, and with a real Odoo
   `ODOO_BIN="<python> <odoo-bin>" pytest tests/test_with_odoo.py`, for each series.
-- Keep `docs/odoo-verify.md` and the specs in step with the code.
+- `README.md` and `docs/` are for the people who use it, some of them new to Odoo. How it is built or measured goes in
+  `openspec/` and `bench/`. When a message, an option or a check changes, change `docs/` and the specs too.

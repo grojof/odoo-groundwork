@@ -1,0 +1,12 @@
+{
+  "name": "odoo-groundwork",
+  "description": "Tools to change Odoo modules safely with an AI.",
+  "owner": {"name": "Guillermo Rojo"},
+  "plugins": [
+    {
+      "name": "odoo-verify",
+      "source": "./kit",
+      "description": "Checks a change to Odoo modules against the project's contract and the real Odoo before it is called finished."
+    }
+  ]
+}

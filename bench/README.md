@@ -57,7 +57,9 @@ internet, because WSL distributions share one network and a firewall in another 
 - The one failure is a broken test the AI wrote and could not run. Its button passed the hidden tests.
 - Two `rename-field` solutions first failed because the lab lacked `openupgradelib`. They were graded again.
 - Reformatting means that `ruff format` or `prettier`, as the repository configures them, changed a file.
-- All five runs widened an access right in `merge-access`, which the real fix does not do.
+- In `merge-access`, all five runs move the messages with `sudo`, as the real fix does. They also open the wizard to the
+  groups that only edit their own or their team's tickets. The task says "any helpdesk user who can edit the tickets",
+  so that is what it asks for: the statement goes further than the real fix.
 - In `mail-greeting` all five wrote a migration. The real fix has none, and its templates are `noupdate`.
 
 What the plugin changed, for Sonnet:

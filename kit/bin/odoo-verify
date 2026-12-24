@@ -80,6 +80,10 @@ class Stop(Exception):
     """The change cannot be verified, which says nothing about the change itself."""
 
 
+def count(number, thing):
+    return f"{number} {thing}{'' if number == 1 else 's'}"
+
+
 def run(command, **kwargs):
     return subprocess.run([str(c) for c in command], capture_output=True, text=True, **kwargs)
 
@@ -418,7 +422,7 @@ class Databases:
         return name
 
     def prepare(self, name, needed, addons):
-        print(f"{'':<8}preparing the dependencies ({len(needed)} modules), only the first time...", flush=True)
+        print(f"{'':<8}preparing the dependencies ({count(len(needed), 'module')}), only the first time...", flush=True)
         building = f"{PREFIX}{self.id}_building"
         self.own.append(building)
         self.client("createdb", "-T", "template0", "-E", "UTF8", building)
@@ -525,12 +529,13 @@ def check_format(change, report):
     corrected = git(root, "diff", "--name-only", before, after).split() if before != after else []
     note = f"corrected: {', '.join(corrected)}" if corrected else ""
     if not done.returncode:
-        report.add("ok", "format", f"{len(files)} files", note)
+        report.add("ok", "format", count(len(files), "file"), note)
         return
     sections = re.split(r"^(?=.+?\.{3,}.*(?:Passed|Failed|Skipped)$)", done.stdout, flags=re.M)
     failed = [s.strip() for s in sections if re.match(r".+?\.{3,}.*Failed$", s.split("\n", 1)[0])]
     detail = "\n".join("\n".join(section.splitlines()[:25]) for section in failed)
-    report.add("FAIL", "format", f"{len(failed)} hooks fail", "\n".join(filter(None, [note, detail or done.stderr[-600:]])))
+    detail = "\n".join(filter(None, [note, detail or done.stderr[-600:]]))
+    report.add("FAIL", "format", f"{count(len(failed), 'hook')} failed", detail)
 
 
 def version(text, series):
@@ -686,15 +691,16 @@ def stale_records(fresh, before, after):
 
 def check_tests(name, log, modules, report):
     if log.failed:
-        report.add("FAIL", name, f"{len(log.problems)} problems, {log.tests} tests", log.summary())
+        report.add("FAIL", name, f"{count(len(log.problems), 'problem')}, {count(log.tests, 'test')}", log.summary())
         return
-    report.add("ok", name, f"{log.tests} tests in {', '.join(modules) if len(modules) < 6 else f'{len(modules)} modules'}")
+    where = ", ".join(modules) if len(modules) < 6 else f"{len(modules)} modules"
+    report.add("ok", name, f"{count(log.tests, 'test')} in {where}")
     if name == "tests":
         if untested := [m for m in modules if m not in log.tested]:
             report.add("review", name, f"no tests in {', '.join(untested)}")
         if log.warnings:
             distinct = list(dict.fromkeys(log.warnings))
-            report.add("review", name, f"{len(distinct)} warnings from Odoo", "\n".join(w[:200] for w in distinct[:4]))
+            report.add("review", name, f"{count(len(distinct), 'warning')} from Odoo", "\n".join(w[:200] for w in distinct[:4]))
 
 
 def check_databases(contract, host, change, modules, needed, quick, databases, report):
@@ -730,7 +736,7 @@ def check_databases(contract, host, change, modules, needed, quick, databases, r
                     dependents.append(name)
         if untested:
             absent = ", ".join(sorted({name for missing in untested.values() for name in missing}))
-            report.add("review", "dependents", f"{len(untested)} modules NOT tested: {', '.join(untested)}",
+            report.add("review", "dependents", f"{count(len(untested), 'module')} NOT tested: {', '.join(untested)}",
                        f"these are not in the add-ons path: {absent}")
         related = None
         if dependents:
@@ -786,7 +792,8 @@ def verify(args):
     if not change.files and not args.all:
         print(f"Nothing differs from {contract['branch']}.")
         return 0
-    print(f"{len(change.names)} modules to verify against {change.base[:10]}: {', '.join(change.names) or 'none'}", flush=True)
+    names = ", ".join(change.names) or "none"
+    print(f"{count(len(change.names), 'module')} to verify against {change.base[:10]}: {names}", flush=True)
     check_format(change, report)
     tree = tree_id(root)
     if change.names:
@@ -877,7 +884,7 @@ def clean(args):
     names = databases.existing(PREFIX)
     for name in names:
         databases.drop(name)
-    print(f"Dropped {len(names)} databases.")
+    print(f"Dropped {count(len(names), 'database')}.")
     return 0
 
 

@@ -1,10 +1,10 @@
 ---
 type: reference
-title: "odoo-verify and the project contract"
-description: "What the contract says, what the command checks, and what to do with each result."
+title: "Reference"
+description: "Every setting of odoo-project.toml, every option of odoo-verify, and what it does to the machine."
 ---
 
-# odoo-verify and the project contract
+# Reference
 
 ## The contract
 
@@ -28,9 +28,7 @@ version_bump = "with-migration"    # when module versions change: with-migration
 - **`with-migration`** is the habit of the OCA: the version only changes with a migration script.
 - **`always`** is mandatory on Odoo.sh, which [updates a module by itself only when its version
   grows](https://www.odoo.com/documentation/18.0/administration/odoo_sh/getting_started/branches.html).
-
-`odoo-verify init --hosting <where>` writes the file with the series and the edition of the Odoo it finds, and
-adds a section to `AGENTS.md`.
+- **`free`** leaves it to you. A version that goes down, or a migration that would never run, still fails.
 
 ## Where Odoo is
 
@@ -55,18 +53,32 @@ It looks at the modules that differ from the main branch, committed or not.
 | `dependents` | The tests of a module of the repository that depends on them fail |
 | `upgrade` | A database with the previous version cannot be upgraded, or stored data is lost |
 
-- **`FAIL`** must be fixed.
-- **`review`** does not stop the change, but the person who reviews it must see it: a module without tests, warnings
-  from Odoo, a check that could not run, or `noupdate` records that installed databases will keep as they were.
+[Reading the result](results.md) explains each message.
 
 `format` does not run `oca-gen-addon-readme`, [as the CI of the OCA does not](https://github.com/OCA/oca-addons-repo-template).
 There, a bot writes the README after the merge. Without that bot, after you change `readme/` run
 `pre-commit run oca-gen-addon-readme --all-files`.
 
-`--quick` skips `dependents` and `upgrade`. It is for working, not for finishing.
+## Commands
 
-In the lab, a module that few others use takes 15 to 60 seconds, and `helpdesk_mgmt`, with 22 dependent modules, a
-little over 2 minutes. The first time adds the installation of the dependencies.
+| Command | What it does |
+|---|---|
+| `odoo-verify` | Everything |
+| `odoo-verify --quick` | Without `dependents` and `upgrade`. It is for working, not for finishing |
+| `odoo-verify init --hosting <where>` | Creates the contract and the section of `AGENTS.md` |
+| `odoo-verify where` | Shows which Odoo, configuration and modules it uses |
+| `odoo-verify clean` | Deletes the databases that it keeps to go faster |
+
+| Option | What it does |
+|---|---|
+| `--base <revision>` | Compares with that revision instead of the `branch` of the contract |
+| `--all` | Checks every module, changed or not |
+| `--odoo`, `--config` | Which Odoo and which configuration to use |
+| `--series 18.0` | For `init`, when the workspace has several versions of Odoo |
+| `--allow-remote-db` | Accepts a PostgreSQL on another machine |
+
+A module that few others use takes 15 to 60 seconds; one with 22 dependent modules, a little over 2 minutes. The first
+time adds the installation of the dependencies.
 
 The exit status is 0 if verified, 1 if the change has a problem, and 2 if it could not be verified. The logs are in
 `.git/odoo-verify/logs`.
@@ -85,4 +97,4 @@ The exit status is 0 if verified, 1 if the change has a problem, and 2 if it cou
 - That the change does what was asked, unless its tests say so.
 - That access rights are right, or that the code is fast with real data.
 - That a migration works with the customer's data: the upgrade uses demo data.
-- Data moved to another model. It is reported as lost, and a person must look.
+- That data moved to another model is safe. It is reported as lost, and a person must look.
