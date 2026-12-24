@@ -124,6 +124,21 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+  # The one to require before merging: GitHub takes a job that was skipped as passed, and "verify" is skipped when the
+  # contract is wrong.
+  result:
+    name: Result
+    needs: verify
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULT: ${{ needs.verify.result }}
+        run: |
+          echo "Verify: $RESULT"
+          [ "$RESULT" = success ]
+
   # Can write in the pull request, so it runs nothing from it.
   comment:
     name: Comment

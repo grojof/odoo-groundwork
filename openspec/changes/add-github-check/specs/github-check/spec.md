@@ -20,6 +20,15 @@ request, updated on each run.
 - **WHEN** a commit is added to a pull request that already has the comment
 - **THEN** the comment is updated and there is still only one
 
+### Requirement: One check to require
+
+The workflow SHALL have a job that passes only when the change was verified, for the project to require it before merging.
+
+#### Scenario: The contract is wrong
+
+- **WHEN** the contract cannot be read, and so nothing is verified
+- **THEN** that job fails
+
 ### Requirement: The code under review cannot write
 
 The job that runs the code of the pull request SHALL only have permission to read.

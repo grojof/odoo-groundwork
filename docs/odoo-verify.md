@@ -54,8 +54,8 @@ It looks at the modules that differ from the main branch, committed or not.
 | `upgrade` | A database with the previous version cannot be upgraded, or stored data is lost |
 
 The full check also lists what a person must decide: access rights that change, new `sudo()`, migrations and new
-dependencies. It compares the access rights in a database with the previous code and another with the new one, with the
-groups that include others. [Reading the result](results.md) explains each message.
+dependencies. It compares two databases, one with the previous code and another with the new one: the access rights, with
+the groups that include others, and the groups that see each menu, action, view, element of a view and field. [Reading the result](results.md) explains each message.
 
 `format` does not run `oca-gen-addon-readme`, [as the CI of the OCA does not](https://github.com/OCA/oca-addons-repo-template).
 There, a bot writes the README after the merge. Without that bot, after you change `readme/` run
@@ -79,6 +79,7 @@ There, a bot writes the README after the merge. Without that bot, after you chan
 | `--odoo`, `--config` | Which Odoo and which configuration to use |
 | `--series 18.0` | For `init`, when the workspace has several versions of Odoo |
 | `--allow-remote-db` | Accepts a PostgreSQL on another machine |
+| `--ci` | For [GitHub](github.md) and similar: a file that the hooks correct is a failure, and PostgreSQL can be on another machine |
 
 A module that few others use takes 15 to 60 seconds; one with 22 dependent modules, a little over 2 minutes. The first
 time adds the installation of the dependencies.
@@ -92,13 +93,14 @@ The exit status is 0 if verified, 1 if the change has a problem, and 2 if it cou
 - It keeps up to six templates with the dependencies, so that the next run is faster. `odoo-verify clean` drops
   them.
 - Mail cannot leave: the outgoing server is a closed port. Scheduled jobs do not start.
-- It refuses a PostgreSQL on another machine without `--allow-remote-db`.
+- It refuses a PostgreSQL on another machine without `--allow-remote-db` or `--ci`.
 - It runs the code of the modules and of the `pre-commit` hooks. Do not verify code that you do not trust.
 
 ## What it does not prove
 
 - That the change does what was asked, unless its tests say so.
-- That access rights are right: it shows which ones change, except those of views, menus and fields (`groups=`).
+- That access rights are right: it shows which ones change. In views it compares `groups=`, and not conditions such as
+  `invisible` or `t-if`.
 - That the code is fast with real data.
 - That a migration works with the customer's data: the upgrade uses demo data.
 - That data moved to another model is safe. It is reported as lost, and a person must look.
