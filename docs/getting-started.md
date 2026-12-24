@@ -89,7 +89,9 @@ Claude reads the contract, works, and runs `odoo-verify` before it finishes. If 
 A small module takes less than a minute; one that many others depend on takes several. The first time is slower,
 because it installs the dependencies.
 
-Then [read the result](results.md) and review the change.
+When it finishes you see what a person must decide, such as who can do something new. [Read the result](results.md) and
+review the change. If you open a pull request, `odoo-verify sheet` prints it for the description, or
+[GitHub can write it by itself](github.md).
 
 ## 5. Share it with the team
 
@@ -102,6 +104,8 @@ claude plugin install odoo-verify@odoo-groundwork --scope project
 
 Each person then runs the same two commands once in their own copy: the file turns the plugin on, but it does not
 download it.
+
+So that nothing depends on each person's machine, [make GitHub verify each pull request](github.md) too.
 
 ## Update or remove it
 

@@ -38,6 +38,20 @@ class VerifyNote(models.Model):
 
     text = fields.Char()
 '''
+VIEW = """\
+<odoo>
+    <record id="loan_form" model="ir.ui.view">
+        <field name="name">loan form</field>
+        <field name="model">verify.loan</field>
+        <field name="arch" type="xml">
+            <form>
+                <group groups="base.group_system"><field name="name"/></group>
+            </form>
+        </field>
+    </record>
+    <menuitem id="menu_loan" name="Loans" groups="base.group_system"/>
+</odoo>
+"""
 RECORD = """\
 <odoo noupdate="1">
     <record id="first_loan" model="verify.loan">
@@ -79,14 +93,16 @@ def project(tmp_path, series):
     def manifest(depends, data):
         return repr({"name": "Test", "version": f"{series}.1.0.0", "license": "AGPL-3", "depends": depends, "data": data})
 
-    write("verify_a/__manifest__.py", manifest(["base"], ["data/loan.xml"]))
+    write("verify_a/__manifest__.py", manifest(["base"], ["data/loan.xml", "views/loan.xml"]))
+    write("verify_a/views/loan.xml", VIEW)
     write("verify_a/__init__.py", "from . import models\n")
     write("verify_a/models/__init__.py", "from . import loan\n")
     write(LOAN, MODEL)
     write("verify_a/data/loan.xml", RECORD)
     write("verify_a/tests/__init__.py", "from . import test_loan\n")
     write("verify_a/tests/test_loan.py", TEST)
-    write("verify_b/__manifest__.py", manifest(["verify_a"], []))
+    write("verify_b/__manifest__.py", manifest(["verify_a"], ["views/loan.xml"]))
+    write("verify_b/views/loan.xml", "<odoo/>\n")
     write("verify_b/__init__.py", "")
     write("verify_b/tests/__init__.py", "from . import test_loan\n")
     write("verify_b/tests/test_loan.py", TEST.replace("TestLoan", "TestDependent"))
@@ -104,7 +120,8 @@ def project(tmp_path, series):
             write(name, text.replace(old, new))
         for name, text in dict(files).items():
             write(name, text)
-        done = run([sys.executable, SCRIPT, *args], root)
+        remote = ["--allow-remote-db"] if os.environ.get("CI") else []  # there PostgreSQL is in another container
+        done = run([sys.executable, SCRIPT, *remote, *args], root)
         print(done.stdout, done.stderr)
         assert done.returncode in (0, 1) and "could not be dropped" not in done.stderr
         report = json.loads((root / ".git/odoo-verify/report.json").read_text())
@@ -184,6 +201,51 @@ def test_a_protected_record_is_listed_for_review(project):
 def test_the_dependent_module_that_breaks_is_named(project):
     result = project([(LOAN, "{self.days} days", "{self.days} d"), ("verify_a/tests/test_loan.py", "7 days", "7 d")])
     assert "TestDependent.test_describe" in failures(result)["dependents"]
+
+
+def test_who_can_do_what_is_shown_for_review(project, series):
+    if series >= "20.0":
+        name, text = "ir.access.csv", (
+            "id,name,model_id,group_id/id,operation,domain\nloan_user,loan,verify.loan,base.group_user,cr,\n"
+            "loan_week,loan,verify.loan,base.group_portal,r,\"[('days', '=', 7)]\"\n")
+    else:
+        name, text = "ir.model.access.csv", (
+            "id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink\n"
+            "loan_user,loan,model_verify_loan,base.group_user,1,0,1,0\nloan_partner,loan,model_verify_loan,base.group_portal,1,0,0,0\n")
+    files, data = {f"verify_a/security/{name}": text}, f"'data': ['security/{name}', "
+    if series < "20.0":
+        data += "'security/rule.xml', "
+        files["verify_a/security/rule.xml"] = """<odoo><record id="loan_week" model="ir.rule">
+            <field name="name">Loans of a week</field><field name="model_id" ref="model_verify_loan"/>
+            <field name="groups" eval="[(4, ref('base.group_portal'))]"/>
+            <field name="domain_force">[('days', '=', 7)]</field></record></odoo>"""
+    result = project([("verify_a/__manifest__.py", "'data': [", data), (LOAN, "{self.name}:", "{self.sudo().name}:")], files)
+    assert not failures(result)
+    shown = result["review", "access"]
+    assert "(base.group_user) can now read, create: verify.loan" in shown
+    assert "(base.group_portal) can now read: verify.loan" in shown
+    assert "rule verify_a.loan_week is new" in shown and "verify.loan where [('days', '=', 7)]" in shown
+    assert "verify.note" not in shown
+    assert "verify_a/models/loan.py:14" in result["review", "sudo"]
+
+
+def test_who_sees_what_is_shown_for_review(project):
+    inherits = """<odoo><record id="loan_form" model="ir.ui.view">
+        <field name="name">loan form of verify_b</field>
+        <field name="model">verify.loan</field><field name="inherit_id" ref="verify_a.loan_form"/>
+        <field name="arch" type="xml"><group position="attributes"><attribute name="groups"/></group></field>
+    </record></odoo>\n"""
+    result = project([
+        (LOAN, "price = fields.Float(default=1.5)", 'price = fields.Float(default=1.5, groups="base.group_user")'),
+        ("verify_a/views/loan.xml", 'name="Loans" groups="base.group_system"', 'name="Loans"'),
+        ("verify_b/views/loan.xml", "<odoo/>\n", inherits),
+    ])
+    assert not failures(result)
+    shown = " ".join(result["review", "visible"].split())
+    assert re.search(r"field name in verify_a.loan_form before [^;]*\(base.group_system\) now everyone", shown)
+    assert re.search(r"field verify.loan.price before everyone now [^;]*\(base.group_user\)", shown)
+    assert re.search(r"menu verify_a.menu_loan before [^;]*\(base.group_system\) now everyone", shown)
+    assert "verify.loan.days" not in shown
 
 
 def test_the_quick_check_runs_the_tests_of_the_change(project):

@@ -143,7 +143,36 @@ def test_the_state_of_the_files_does_not_touch_the_index(repo):
     assert ov.tree_id(repo) == clean
 
 
+def test_when_pre_commit_cannot_run_it_says_why(repo, tmp_path, monkeypatch):
+    write(repo, {".pre-commit-config.yaml": "repos: []\n", "sale_a/models/a.py": "A = 2\n"})
+    write(tmp_path, {"bin/pre-commit": "#!/bin/sh\necho 'An error has occurred: no node'\nexit 3\n"})
+    (tmp_path / "bin/pre-commit").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin", prepend=":")
+    report = ov.Report()
+    ov.check_format(change_of(repo), report)
+    assert report.rows[0]["text"] == "pre-commit cannot run" and "no node" in report.rows[0]["detail"]
+
+
+def test_what_python_writes_next_to_the_code_is_not_a_change(repo):
+    files, tree = ov.changed_files(repo, "HEAD"), ov.tree_id(repo)
+    write(repo, {"sale_a/__pycache__/x.pyc": "1", "sale_a/models/__pycache__/x.pyc": "1", "__pycache__/x.pyc": "1"})
+    assert ov.changed_files(repo, "HEAD") == files and ov.tree_id(repo) == tree
+    write(repo, {"sale_a/models/new.py": "A = 1\n"})
+    assert ov.changed_files(repo, "HEAD") != files and ov.tree_id(repo) != tree
+
+
 # --- format
+
+
+@pytest.mark.parametrize("ci, result", [(False, "ok"), (True, "FAIL")])
+def test_in_ci_a_file_that_the_hooks_correct_is_a_failure(repo, tmp_path, monkeypatch, ci, result):
+    write(repo, {".pre-commit-config.yaml": "repos: []\n", "sale_a/models/a.py": "A=2\n"})
+    write(tmp_path, {"bin/pre-commit": f"#!/bin/sh\necho 'A = 2' > '{repo}/sale_a/models/a.py'\n"})
+    (tmp_path / "bin/pre-commit").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin", prepend=":")
+    report = ov.Report()
+    ov.check_format(change_of(repo), report, ci)
+    assert report.rows[0]["state"] == result and "sale_a/models/a.py" in report.rows[0]["detail"]
 
 
 def test_the_readme_generator_is_skipped_as_in_the_ci_of_the_oca(repo, tmp_path, monkeypatch):
@@ -208,6 +237,96 @@ def test_only_records_left_as_they_were_are_stale():
     before = {"m.a": ("mail.template", {"body": "old", "name": "A"}), "m.b": ("mail.template", {"body": "old"})}
     after = {"m.a": ("mail.template", {"body": "old", "name": "A"}), "m.b": ("mail.template", {"body": "migrated"})}
     assert ov.stale_records(fresh, before, after) == ["m.a (mail.template): body", "m.c (ir.cron) is missing"]
+
+
+# --- what a person must decide
+
+
+def rights(can, includes=None, conditions=None, names="abc"):
+    can = {pair: set(operations) for pair, operations in can.items()}
+    return ov.Rights({"wizard", "ticket"}, {g: g.upper() for g in names}, includes or {}, can, conditions)
+
+
+def test_a_right_is_shown_once_for_the_group_that_gains_it():
+    includes = {"b": {"a"}, "c": {"b"}}  # c includes b, which includes a
+    before = rights({("wizard", "c"): "crud", ("ticket", "a"): "r"}, includes)
+    after = rights({("wizard", "a"): "crud", ("ticket", "a"): "r"}, includes)
+    assert ov.access_changes(before, after) == ["A (a) can now read, write, create, delete: wizard"]
+    assert ov.access_changes(after, before) == ["A (a) can no longer read, write, create, delete: wizard"]
+    assert ov.access_changes(before, before) == []
+
+
+def test_rights_for_everyone_and_through_a_group_are_not_missed():
+    before, after = rights({("wizard", "a"): "r"}), rights({("wizard", "a"): "r", ("ticket", "everyone"): "ru"})
+    assert ov.access_changes(before, after) == ["everyone can now read, write: ticket"]
+    after = rights({("wizard", "a"): "r"}, {"b": {"a"}})
+    assert ov.access_changes(before, after) == ["B (b) now includes A (a)"]
+    after = rights({("wizard", "a"): "r"}, {"n": {"a"}}, names="abcn")
+    assert ov.access_changes(before, after) == ["N (n) now includes A (a)"]
+
+
+def test_conditions_show_what_they_were():
+    was, now = (("ticket", ("a",), frozenset("ru"), f"[('user_id', '=', {who})]") for who in ("user.id", "False"))
+    before, after = rights({}, conditions={"m.own": was}), rights({}, conditions={"m.own": now})
+    assert ov.access_changes(before, after) == [
+        "rule m.own changes", "  before  A (a): read, write ticket where [('user_id', '=', user.id)]",
+        "  now     A (a): read, write ticket where [('user_id', '=', False)]",
+    ]
+    assert ov.access_changes(before, rights({}))[0] == "rule m.own disappears"
+
+
+def test_what_existed_and_other_people_see_now():
+    before = {"button merge in m.form": [["m.boss", "!m.guest"]], "menu m.a": [[]], "field t.cost": [["m.boss,m.user"]],
+              "field t.gone": [["m.boss"]], "field t.name": [[], ["m.boss"]]}
+    after = {"button merge in m.form": [[]], "menu m.a": [["m.boss"]], "field t.cost": [["m.boss,m.user"]],
+             "field t.new": [["m.boss"]], "field t.name": [["m.boss"], [], []]}
+    assert ov.visibility_changes(before, after, {"m.boss": "Boss"}) == [
+        "button merge in m.form", "  before  Boss (m.boss) and also not m.guest", "  now     everyone",
+        "menu m.a", "  before  everyone", "  now     Boss (m.boss)",
+    ]
+
+
+def test_only_new_lines_without_permissions_are_listed():
+    old = "a = self.sudo().a\nb = self.b\n"
+    new = ("b = self.b.sudo(False)\n# never .sudo() here\n    a = self.sudo().a\n"
+           "c = x.with_user(SUPERUSER_ID).c\nd = self.sudo().a\n")
+    assert ov.new_elevated_lines(old, new) == [(4, "c = x.with_user(SUPERUSER_ID).c"), (5, "d = self.sudo().a")]
+
+
+def test_new_dependencies_migrations_and_sudo_are_for_a_person(repo):
+    write(repo, {
+        "sale_a/__manifest__.py": manifest(depends=["base", "mail"], external_dependencies={"python": ["requests"]}),
+        "sale_a/models/a.py": "A = self.sudo()\n", "sale_a/tests/test_a.py": "B = self.sudo()\n",
+        "sale_a/migrations/18.0.1.0.1/post-migration.py": "",
+    })
+    report = ov.Report()
+    ov.check_decisions(change_of(repo), report)
+    assert {row["state"] for row in report.rows} == {"review"}
+    shown = {row["check"]: row["text"] + row["detail"] for row in report.rows}
+    assert "sale_a/models/a.py:1  A = self.sudo()" in shown["sudo"] and "test_a" not in shown["sudo"]
+    assert "sale_a/migrations/18.0.1.0.1/post-migration.py" in shown["migration"]
+    assert shown["depends"] == "sale_a now needs mail, requests (Python library)"
+
+
+def test_the_sheet_is_only_for_the_files_that_were_verified(repo, capsys, monkeypatch):
+    monkeypatch.chdir(repo)
+    write(repo, {"sale_a/models/a.py": "A = 2\n"})
+    with pytest.raises(ov.Stop, match="Run odoo-verify first"):
+        ov.sheet(None)
+    rows = [{"state": "ok", "check": "tests", "text": "2 tests", "detail": ""},
+            {"state": "review", "check": "access", "text": "who can do what changes", "detail": "A can now read x"}]
+    result = {"passed": True, "full": True, "tree": ov.tree_id(repo), "base": "a" * 40, "modules": ["sale_a"], "checks": rows}
+    (ov.state_folder(repo) / "report.json").write_text(json.dumps(result))
+    ov.sheet(None)
+    text = capsys.readouterr().out
+    assert "VERIFIED" in text and "- **access**: who can do what changes\n  ```text\n  A can now read x\n  ```" in text
+    said = finish(monkeypatch, capsys, repo)
+    assert "decision" not in said and "- access: who can do what changes\n  A can now read x" in said["systemMessage"]
+    assert "```" not in said["systemMessage"]
+    assert finish(monkeypatch, capsys, repo) is None  # only once
+    write(repo, {"sale_a/models/a.py": "A = 3\n"})
+    with pytest.raises(ov.Stop):
+        ov.sheet(None)
 
 
 # --- finishing without verifying

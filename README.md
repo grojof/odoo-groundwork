@@ -85,14 +85,27 @@ If something does not start, or you want to use it without Claude Code, see [Get
 ## What is still up to you
 
 `VERIFIED` means that the change installs, passes its tests and keeps the data. It does not mean that it does what you
-wanted, or that the right people have access. [Reading the result](docs/results.md) explains each message and what to
-look at before you accept a change.
+wanted, or that the right people have access. So when Claude finishes, you also see what only a person can decide:
+
+```text
+- sudo: 1 new line without the permissions of the user
+  helpdesk_mgmt_merge/wizard/helpdesk_ticket_merge.py:87  merged_tickets.sudo().message_ids.filtered(
+- access: who can do what changes
+  User: Personal tickets (helpdesk_mgmt.group_helpdesk_user_own) can now read, write, create, delete: helpdesk.ticket.merge
+```
+
+It comes from the code and the database, not from what the AI says. [Reading the result](docs/results.md) explains each
+message.
+
+In a team, GitHub can run the same checks [on each pull request](docs/github.md) and write this in a comment, so that an
+expert can review it at a glance.
 
 ## Documentation
 
 | I want to… | Read |
 |---|---|
 | Install it, prepare a project and share it with my team | [Getting started](docs/getting-started.md) |
+| Verify each pull request on GitHub | [Verify each pull request](docs/github.md) |
 | Know what a message means and what to do | [Reading the result](docs/results.md) |
 | Look up a setting or an option | [Reference](docs/odoo-verify.md) |
 | See how it was tested with real changes | [Benchmark](bench/README.md) |
