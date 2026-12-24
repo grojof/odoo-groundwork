@@ -1,0 +1,11 @@
+repo = "helpdesk"
+base = "7f92cee850"
+fix = "fd531b57"
+module = "helpdesk_ticket_close_inactive"
+kind = "scheduled job"
+hidden = ["helpdesk_ticket_close_inactive/tests/test_ticket_autoclose.py"]
+statement = """
+The scheduled job of helpdesk_ticket_close_inactive that closes inactive tickets only works for one of our
+helpdesk teams. We have several teams with the automatic closure enabled and the tickets of the others stay
+open. What the job's method returns must keep its format and cover every team.
+"""

@@ -1,0 +1,11 @@
+repo = "helpdesk"
+base = "882da27f31"
+fix = "44831226"
+module = "helpdesk_mgmt_merge"
+kind = "access rights"
+hidden = ["helpdesk_mgmt_merge/tests/test_helpdesk_mgmt_merge.py"]
+statement = """
+Merging helpdesk tickets (module helpdesk_mgmt_merge) fails with an access error for helpdesk users and
+helpdesk managers. It only works for administrators. Any helpdesk user who can edit the tickets must be able
+to merge them, and the messages of the merged tickets must end up in the destination ticket.
+"""

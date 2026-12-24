@@ -1,0 +1,13 @@
+repo = "helpdesk"
+base = "4033218d6e"
+fix = "6b5293ed"
+module = "helpdesk_ticket_partner_response"
+kind = "mail gateway"
+hidden = ["helpdesk_ticket_partner_response/tests/test_partner_response.py"]
+extra_tests = "helpdesk_ticket_partner_response/tests/test_hidden_partner_reply.py"
+statement = """
+helpdesk_ticket_partner_response moves a ticket to another stage when its customer answers by email. It often
+does not notice that the answer comes from the customer, because it looks at the user attached to the mail
+route instead of at who sent the email. It must compare the address of the sender with the customer's address:
+the email written on the ticket or, if there is none, the email of its contact.
+"""

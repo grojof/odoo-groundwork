@@ -1,0 +1,14 @@
+repo = "helpdesk"
+base = "557b4c4b88"
+fix = "a7924164"
+module = "helpdesk_mgmt"
+kind = "mail gateway"
+slow = true
+hidden = []
+extra_tests = "helpdesk_mgmt/tests/test_hidden_mail_followers.py"
+statement = """
+When helpdesk_mgmt creates a ticket from an incoming email, every known contact among the recipients (To)
+starts following the ticket and receives all its messages. Only the sender, when it is a known contact, and
+the known contacts in copy (Cc) must follow it. The ticket must stay linked to the sender's contact and keep
+the sender's email.
+"""

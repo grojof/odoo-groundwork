@@ -1,0 +1,11 @@
+{
+  "description": "Tell Claude what the project runs on, and ask once to verify before finishing",
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/odoo-verify\" hook", "timeout": 30}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "\"${CLAUDE_PLUGIN_ROOT}/bin/odoo-verify\" hook", "timeout": 60}]}
+    ]
+  }
+}

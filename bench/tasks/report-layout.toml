@@ -1,0 +1,11 @@
+repo = "brand"
+base = "81ad7af1df"
+fix = "b05ff16"
+module = "brand_external_report_layout"
+kind = "QWeb report"
+hidden = ["brand_external_report_layout/tests/test_brand_external_report_layout.py"]
+statement = """
+Since we installed brand_external_report_layout, printed documents lose part of the design of the Odoo
+layouts: the layout background is not printed with most of them, and the tables of the Bold layout lose
+their style. Every Odoo layout must look as it does without the module, plus the brand's own style.
+"""

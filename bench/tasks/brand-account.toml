@@ -1,0 +1,15 @@
+repo = "brand"
+base = "0915b28709"
+fix = "b44202a"
+module = "account_brand"
+kind = "accounting"
+hidden = []
+extra_tests = "account_brand/tests/test_hidden_brand_account.py"
+drop_tests = ["account_brand/tests/test_account_move.py"]
+statement = """
+account_brand lets us set, per brand, the receivable and payable accounts of the invoices. The account of the
+brand is only applied when the customer is changed by hand on the invoice form. It must also be applied:
+- to an invoice created with a brand from code or by an import;
+- when the brand of a draft invoice and its lines are written in the same call.
+An account set for one customer and brand wins over the account set for the brand alone.
+"""

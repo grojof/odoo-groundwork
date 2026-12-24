@@ -1,0 +1,14 @@
+repo = "helpdesk"
+base = "fd531b57"
+module = "helpdesk_ticket_close_inactive"
+kind = "upgrade"
+hidden = []
+built = true  # not a real commit: written for this benchmark
+statement = """
+In helpdesk_ticket_close_inactive, rename the field inactive_tickets_day_limit_warning of the helpdesk team to
+warning_day_limit. The module is in production at several customers, each with its own values.
+"""
+
+[upgrade]
+seed = "UPDATE helpdesk_ticket_team SET inactive_tickets_day_limit_warning = 23"
+check = "SELECT count(*) > 0 AND bool_and(warning_day_limit = 23) FROM helpdesk_ticket_team"

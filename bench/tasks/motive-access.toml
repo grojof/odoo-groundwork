@@ -1,0 +1,11 @@
+repo = "helpdesk"
+base = "712dd4748a"
+fix = "25a8a87d"
+module = "helpdesk_motive"
+kind = "access rights"
+hidden = ["helpdesk_motive/tests/test_helpdesk_motive.py"]
+statement = """
+With helpdesk_motive installed, people in the "Personal tickets" and "Team tickets" helpdesk groups get an
+access error when they choose the motive of a ticket. Everybody who works with tickets must be able to choose
+a motive. Who can create or change motives must not change.
+"""

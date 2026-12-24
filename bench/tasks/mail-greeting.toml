@@ -1,0 +1,13 @@
+repo = "helpdesk"
+base = "19c949d962"
+fix = "3e83c73a"
+module = "helpdesk_mgmt"
+kind = "mail template"
+slow = true
+hidden = ["helpdesk_mgmt/tests/test_helpdesk_ticket.py"]
+statement = """
+The emails that helpdesk_mgmt sends to customers about their ticket (assigned, closed, stage changed) greet
+the employee assigned to the ticket instead of the customer. They must say "Hello <customer>,", with the
+customer name written on the ticket or, if there is none, the name of its contact. The "assigned" email must
+tell the customer who the ticket was assigned to.
+"""

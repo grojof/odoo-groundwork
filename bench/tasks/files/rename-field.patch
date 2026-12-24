@@ -1,0 +1,128 @@
+diff --git a/helpdesk_ticket_close_inactive/__manifest__.py b/helpdesk_ticket_close_inactive/__manifest__.py
+index 713561d0..23689c72 100644
+--- a/helpdesk_ticket_close_inactive/__manifest__.py
++++ b/helpdesk_ticket_close_inactive/__manifest__.py
+@@ -2,7 +2,7 @@
+ # License AGPL-3.0 or later (https://www.gnu.org/licenses/agpl).
+ {
+     "name": "Helpdesk Ticket Close Inactive",
+-    "version": "18.0.1.1.2",
++    "version": "18.0.1.2.0",
+     "development_status": "Alpha",
+     "category": "Helpdesk",
+     "website": "https://github.com/OCA/helpdesk",
+diff --git a/helpdesk_ticket_close_inactive/migrations/18.0.1.2.0/pre-migration.py b/helpdesk_ticket_close_inactive/migrations/18.0.1.2.0/pre-migration.py
+new file mode 100644
+index 00000000..5b22d406
+--- /dev/null
++++ b/helpdesk_ticket_close_inactive/migrations/18.0.1.2.0/pre-migration.py
+@@ -0,0 +1,7 @@
++from odoo.tools.sql import column_exists, rename_column
++
++
++def migrate(cr, version):
++    old, new = "inactive_tickets_day_limit_warning", "warning_day_limit"
++    if column_exists(cr, "helpdesk_ticket_team", old):
++        rename_column(cr, "helpdesk_ticket_team", old, new)
+diff --git a/helpdesk_ticket_close_inactive/models/helpdesk_ticket_team.py b/helpdesk_ticket_close_inactive/models/helpdesk_ticket_team.py
+index 2ef8d3db..9686acc7 100644
+--- a/helpdesk_ticket_close_inactive/models/helpdesk_ticket_team.py
++++ b/helpdesk_ticket_close_inactive/models/helpdesk_ticket_team.py
+@@ -43,7 +43,7 @@ class HelpdeskTicketTeam(models.Model):
+         help="The cronjob will check for inactivity in tickets that belong to "
+         "these categories. Leave empty to apply to all categories.",
+     )
+-    inactive_tickets_day_limit_warning = fields.Integer(
++    warning_day_limit = fields.Integer(
+         default=7,
+         string="Inactive days limit before send a warning",
+         required=True,
+@@ -95,16 +95,16 @@ class HelpdeskTicketTeam(models.Model):
+             closing_stage = team_id.closing_ticket_stage
+ 
+             # Warning phase — only active when warning day limit is greater than 0
+-            if team_id.inactive_tickets_day_limit_warning > 0:
++            if team_id.warning_day_limit > 0:
+                 warning_limit = datetime.today() - timedelta(
+-                    days=team_id.inactive_tickets_day_limit_warning
++                    days=team_id.warning_day_limit
+                 )
+ 
+                 warning_limit_day_first_hour = datetime.combine(warning_limit, time.min)
+                 warning_limit_day_last_hour = datetime.combine(warning_limit, time.max)
+                 closing_remaining_days = (
+                     team_id.inactive_tickets_day_limit_closing
+-                    - team_id.inactive_tickets_day_limit_warning
++                    - team_id.warning_day_limit
+                 )
+                 warning_domain = [
+                     ("team_id", "=", team_id.id),
+diff --git a/helpdesk_ticket_close_inactive/tests/test_ticket_autoclose.py b/helpdesk_ticket_close_inactive/tests/test_ticket_autoclose.py
+index 47a24844..42c93608 100644
+--- a/helpdesk_ticket_close_inactive/tests/test_ticket_autoclose.py
++++ b/helpdesk_ticket_close_inactive/tests/test_ticket_autoclose.py
+@@ -12,7 +12,7 @@ class TestHelpdeskTicketAutoclose(BaseCommon):
+             {
+                 "name": "Test Team",
+                 "close_inactive_tickets": True,
+-                "inactive_tickets_day_limit_warning": 7,
++                "warning_day_limit": 7,
+                 "inactive_tickets_day_limit_closing": 14,
+             }
+         )
+@@ -30,7 +30,7 @@ class TestHelpdeskTicketAutoclose(BaseCommon):
+         self.team.closing_ticket_stage = self.stage_closing
+         self.remaining_days = (
+             self.team.inactive_tickets_day_limit_closing
+-            - self.team.inactive_tickets_day_limit_warning
++            - self.team.warning_day_limit
+         )
+         self.ticket = self.env["helpdesk.ticket"].create(
+             {
+@@ -47,7 +47,7 @@ class TestHelpdeskTicketAutoclose(BaseCommon):
+             {
+                 "name": "Test Team 2",
+                 "close_inactive_tickets": True,
+-                "inactive_tickets_day_limit_warning": 7,
++                "warning_day_limit": 7,
+                 "inactive_tickets_day_limit_closing": 14,
+             }
+         )
+@@ -55,7 +55,7 @@ class TestHelpdeskTicketAutoclose(BaseCommon):
+         self.team2.closing_ticket_stage = self.stage_closing
+         self.remaining_days = (
+             self.team2.inactive_tickets_day_limit_closing
+-            - self.team2.inactive_tickets_day_limit_warning
++            - self.team2.warning_day_limit
+         )
+         self.ticket2 = self.env["helpdesk.ticket"].create(
+             {
+@@ -113,7 +113,7 @@ class TestHelpdeskTicketAutoclose(BaseCommon):
+ 
+     def test_warning_phase_disabled_when_days_zero(self):
+         """Test that no warning email is sent when the warning day limit is 0."""
+-        self.team.write({"inactive_tickets_day_limit_warning": 0})
++        self.team.write({"warning_day_limit": 0})
+         self.ticket.write({"last_stage_update": datetime.today() - timedelta(days=7)})
+         result = self.team.close_team_inactive_tickets()
+         self.assertFalse(
+diff --git a/helpdesk_ticket_close_inactive/views/helpdesk_ticket_team.xml b/helpdesk_ticket_close_inactive/views/helpdesk_ticket_team.xml
+index efe15bab..5035e2a9 100644
+--- a/helpdesk_ticket_close_inactive/views/helpdesk_ticket_team.xml
++++ b/helpdesk_ticket_close_inactive/views/helpdesk_ticket_team.xml
+@@ -20,12 +20,12 @@
+                             name="warning"
+                             priority="1"
+                         >
+-                            <field name="inactive_tickets_day_limit_warning" />
++                            <field name="warning_day_limit" />
+                             <field
+                                 name="warning_inactive_mail_template_id"
+                                 domain="[('model', '=', 'helpdesk.ticket')]"
+-                                required="close_inactive_tickets and inactive_tickets_day_limit_warning > 0"
+-                                invisible="inactive_tickets_day_limit_warning == 0"
++                                required="close_inactive_tickets and warning_day_limit > 0"
++                                invisible="warning_day_limit == 0"
+                             />
+                         </group>
+                         <group string="Ticket Closing" name="purchase" priority="2">

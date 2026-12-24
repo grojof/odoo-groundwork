@@ -1,0 +1,8 @@
+{
+  "name": "odoo-verify",
+  "version": "0.1.0",
+  "description": "Checks a change to Odoo modules against the project's contract and the real Odoo before it is called finished.",
+  "author": {"name": "Guillermo Rojo"},
+  "repository": "https://github.com/grojof/odoo-groundwork",
+  "license": "AGPL-3.0-or-later"
+}

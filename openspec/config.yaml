@@ -1,0 +1,9 @@
+schema: spec-driven
+
+context: |
+  Tools that let an AI, and a team that does not know Odoo well, change Odoo modules safely.
+  - Odoo 18.0 and later. Older series only as the source of a migration.
+  - Priorities, in order: effective, secure, efficient. More tokens are better than more iterations.
+  - Nothing is assumed about Odoo: read it in the source or in the official documentation, and say where.
+  - Nothing enters the kit until the benchmark (bench/) or a real failure shows that it is needed.
+  - Python standard library only, so that a team can read it whole and run it anywhere.

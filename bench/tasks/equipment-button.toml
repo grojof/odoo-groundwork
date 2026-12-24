@@ -1,0 +1,14 @@
+repo = "helpdesk"
+base = "7fb53d3779"
+fix = "2dcb9c0a"
+module = "helpdesk_mgmt_fieldservice_equipment"
+kind = "view and action"
+addons = ["field-service"]
+hidden = []
+extra_tests = "helpdesk_mgmt_fieldservice_equipment/tests/test_hidden_equipment_button.py"
+statement = """
+In helpdesk_mgmt_fieldservice_equipment, add a smart button to the equipment form with the number of helpdesk
+tickets of the equipment. It opens those tickets, and a ticket created from there already has the equipment
+and its location. Field service users without access to the helpdesk must keep opening equipments as today,
+without the button.
+"""
