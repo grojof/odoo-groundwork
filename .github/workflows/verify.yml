@@ -92,7 +92,7 @@ jobs:
           echo "[options]" > "$ODOO_RC" # odoo-verify adds the folders of the repository
           oca_wait_for_postgres
       - name: Verify
-        run: odoo-verify --ci
+        run: odoo-verify --ci ${GITHUB_BASE_REF:+--base "origin/$GITHUB_BASE_REF"}
       - name: Write the review sheet
         id: sheet
         if: always()

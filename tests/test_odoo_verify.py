@@ -143,6 +143,14 @@ def test_the_state_of_the_files_does_not_touch_the_index(repo):
     assert ov.tree_id(repo) == clean
 
 
+def test_what_python_writes_next_to_the_code_is_not_a_change(repo):
+    files, tree = ov.changed_files(repo, "HEAD"), ov.tree_id(repo)
+    write(repo, {"sale_a/__pycache__/x.pyc": "1", "sale_a/models/__pycache__/x.pyc": "1", "__pycache__/x.pyc": "1"})
+    assert ov.changed_files(repo, "HEAD") == files and ov.tree_id(repo) == tree
+    write(repo, {"sale_a/models/new.py": "A = 1\n"})
+    assert ov.changed_files(repo, "HEAD") != files and ov.tree_id(repo) != tree
+
+
 # --- format
 
 
