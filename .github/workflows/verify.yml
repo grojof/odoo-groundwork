@@ -7,6 +7,10 @@ on:
 permissions:
   contents: read
 
+concurrency: # of the pull request, so that an old result never replaces a newer one
+  group: odoo-verify-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   contract:
     name: Read the contract
@@ -89,10 +93,17 @@ jobs:
           FOLDERS: ${{ needs.contract.outputs.folders }}
         run: |
           # In a copy: these tools write files next to the modules, and they would count as changes.
-          cp -r "$GITHUB_WORKSPACE" /tmp/dependencies
+          # All together, because a module can depend on another one of a different folder.
+          mkdir /tmp/dependencies
+          cd /tmp/dependencies
           for folder in $FOLDERS; do
-            (cd "/tmp/dependencies/$folder" && whool init && ADDONS_DIR=. oca_install_addons)
+            for manifest in "$GITHUB_WORKSPACE/$folder"/*/__manifest__.py; do
+              if [ -f "$manifest" ]; then cp -r "$(dirname "$manifest")" .; fi
+            done
           done
+          if [ -f "$GITHUB_WORKSPACE/test-requirements.txt" ]; then cp "$GITHUB_WORKSPACE/test-requirements.txt" .; fi
+          whool init
+          oca_install_addons
           echo "[options]" > "$ODOO_RC" # odoo-verify adds the folders of the repository
           oca_wait_for_postgres
       - name: Verify
