@@ -143,6 +143,19 @@ def test_the_state_of_the_files_does_not_touch_the_index(repo):
     assert ov.tree_id(repo) == clean
 
 
+# --- format
+
+
+def test_the_readme_generator_is_skipped_as_in_the_ci_of_the_oca(repo, tmp_path, monkeypatch):
+    write(repo, {".pre-commit-config.yaml": "repos: []\n", "sale_a/models/a.py": "A = 2\n"})
+    write(tmp_path, {"bin/pre-commit": f'#!/bin/sh\necho "$SKIP" > "{tmp_path}/skipped"\n'})
+    (tmp_path / "bin/pre-commit").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin", prepend=":")
+    monkeypatch.setenv("SKIP", "mine")
+    assert [state for state, _ in states(ov.check_format, change_of(repo))] == ["ok"]
+    assert (tmp_path / "skipped").read_text().strip() == "mine,oca-gen-addon-readme"
+
+
 # --- versions
 
 

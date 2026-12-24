@@ -118,7 +118,7 @@ def run(task, folder, label):
     module, database = task["module"], f"run_{label}".replace("-", "_")
     solution = LAB / "grading" / label
     shutil.rmtree(solution, ignore_errors=True)
-    shutil.copytree(folder, solution, ignore=shutil.ignore_patterns(".git"))
+    shutil.copytree(folder, solution, ignore=shutil.ignore_patterns(".git", ".*_cache"))
     add_hidden_tests(task, solution)
     sh("dropdb", "--if-exists", "--force", database)
     sh("createdb", "-T", f"tpl_{task['repo']}", database)

@@ -19,6 +19,11 @@ corrections it makes.
 - **WHEN** the hooks correct the files and then pass
 - **THEN** the check passes and names the corrected files
 
+#### Scenario: Generated README
+
+- **WHEN** a change does not touch the README of a module whose generated README is out of date
+- **THEN** the command leaves `README.rst` and `static/description/index.html` as they were
+
 ### Requirement: Module versions
 
 The command SHALL apply the version policy of the contract, and SHALL fail when a migration script would not run.

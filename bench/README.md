@@ -45,19 +45,29 @@ internet, because WSL distributions share one network and a firewall in another 
 
 ## Results
 
-2026-12-24, one run of each, no skills or rules in any of them:
+2026-12-24. Only the last row has our help: a contract and the plugin of `kit/`.
 
 | AI | Environment | Passed | Cost (USD, API prices) | Changes that needed reformatting |
 |---|---|---|---|---|
 | Opus 5.6, default effort | repository only | 9/10 | 5.83 | 1 |
 | Opus 5.6, default effort | with Odoo source, Odoo and PostgreSQL | 10/10 | 7.40 | 3 |
-| Sonnet 5.6, high effort | with Odoo source, Odoo and PostgreSQL | 10/10 | 4.71 | 5 |
+| Sonnet 5.6, high effort | with Odoo source, Odoo and PostgreSQL | 10/10 | 4.71 | 3 |
+| Sonnet 5.6, high effort, two runs | the same, with the plugin | 10/10, 10/10 | 4.70, 4.46 | 0, 0 |
 
 - The one failure is a broken test the AI wrote and could not run. Its button passed the hidden tests.
 - Two `rename-field` solutions first failed because the lab lacked `openupgradelib`. They were graded again.
 - Reformatting means that `ruff format` or `prettier`, as the repository configures them, changed a file.
-- All three widened an access right in `merge-access`, which the real fix does not do.
-- In `mail-greeting` all three wrote a migration. The real fix has none, and its templates are `noupdate`.
+- All five runs widened an access right in `merge-access`, which the real fix does not do.
+- In `mail-greeting` all five wrote a migration. The real fix has none, and its templates are `noupdate`.
+
+What the plugin changed, for Sonnet:
+- The hidden tests cannot show an improvement, because it already passed all ten without the plugin.
+- Versions raised without a migration went from 6 to 0. The contract states that rule, and without it nobody had told
+  the AI.
+- All 20 changes ended verified. In 8, the hook stopped a finish with files that had changed after the last check.
+- In 7 of those 8, the AI had just undone a `README.rst` that `odoo-verify` had regenerated for no reason. It no longer
+  does. The two runs are from before that correction.
+- The sessions took 45 and 50 minutes in total, instead of 32.
 
 `odoo-verify` on those 30 changes, with `version_bump = "with-migration"`, and on the ten real fixes:
 - It accepts the ten real fixes, and says that the one of `mail-greeting` does not reach installed databases.

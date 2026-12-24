@@ -59,6 +59,10 @@ It looks at the modules that differ from the main branch, committed or not.
 - **`review`** does not stop the change, but the person who reviews it must see it: a module without tests, warnings
   from Odoo, a check that could not run, or `noupdate` records that installed databases will keep as they were.
 
+`format` does not run `oca-gen-addon-readme`, [as the CI of the OCA does not](https://github.com/OCA/oca-addons-repo-template).
+There, a bot writes the README after the merge. Without that bot, after you change `readme/` run
+`pre-commit run oca-gen-addon-readme --all-files`.
+
 `--quick` skips `dependents` and `upgrade`. It is for working, not for finishing.
 
 In the lab, a module that few others use takes 15 to 60 seconds, and `helpdesk_mgmt`, with 22 dependent modules, a

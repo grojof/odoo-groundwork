@@ -515,9 +515,12 @@ def check_format(change, report):
         return
     before = tree_id(root)
     command = [*tool, "run", "--color=never", "--files", *files]
-    done = run(command, cwd=root)
+    # The CI of the OCA skips it too: its bot writes the README after the merge. Here it would rewrite README.rst and
+    # index.html in changes that have nothing to do with them.
+    env = os.environ | {"SKIP": ",".join(filter(None, [os.environ.get("SKIP"), "oca-gen-addon-readme"]))}
+    done = run(command, cwd=root, env=env)
     if done.returncode:  # the hooks correct files and fail: only the second run tells
-        done = run(command, cwd=root)
+        done = run(command, cwd=root, env=env)
     after = tree_id(root)
     corrected = git(root, "diff", "--name-only", before, after).split() if before != after else []
     note = f"corrected: {', '.join(corrected)}" if corrected else ""
