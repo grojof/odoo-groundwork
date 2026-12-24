@@ -1,0 +1,131 @@
+# Called from the repository of a project: docs/github.md
+name: odoo-verify
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    name: Read the contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.read.outputs.image }}
+      postgres: ${{ steps.read.outputs.postgres }}
+      folders: ${{ steps.read.outputs.folders }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: read
+        shell: python
+        run: |
+          import os, pathlib, re, sys, tomllib
+
+          # The images and the PostgreSQL that the OCA uses: github.com/OCA/oca-addons-repo-template
+          IMAGES = {"18.0": ("py3.10", "12"), "19.0": ("py3.10", "13"), "20.0": ("py3.12", "16")}
+          path = pathlib.Path("odoo-project.toml")
+          if not path.is_file():
+              sys.exit("::error::There is no odoo-project.toml. Create it with: odoo-verify init")
+          contract = tomllib.loads(path.read_text(encoding="utf-8"))
+          series, folders = str(contract.get("odoo")), contract.get("modules", ["."])
+          if series not in IMAGES:
+              sys.exit(f"::error::Odoo {series!r} is not supported: {', '.join(IMAGES)}")
+          if contract.get("edition") != "community":
+              sys.exit("::error::Enterprise projects cannot be verified on GitHub yet. Run odoo-verify on your machine.")
+          if not all(re.fullmatch(r"[\w.-]+(/[\w.-]+)*", str(folder)) for folder in folders):
+              sys.exit("::error::modules: only letters, digits, dots, hyphens and slashes")
+          python, postgres = IMAGES[series]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"image=ghcr.io/oca/oca-ci/{python}-odoo{series}:latest", file=output)
+              print(f"postgres=postgres:{postgres}", file=output)
+              print(f"folders={' '.join(folders)}", file=output)
+
+  # Runs the code of the pull request, so it can only read.
+  verify:
+    name: Verify
+    needs: contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    container: ${{ needs.contract.outputs.image }}
+    services:
+      postgres:
+        image: ${{ needs.contract.outputs.postgres }}
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+          POSTGRES_DB: odoo
+    env:
+      PIPX_BIN_DIR: /usr/local/bin
+    outputs:
+      sheet: ${{ steps.sheet.outputs.sheet }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the change is compared with the main branch
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/pre-commit
+          key: pre-commit-${{ needs.contract.outputs.image }}-${{ hashFiles('.pre-commit-config.yaml') }}
+      - name: Install odoo-verify
+        env:
+          SOURCE: ${{ job.workflow_repository }}/${{ job.workflow_sha }}
+        run: |
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/$SOURCE/kit/bin/odoo-verify" -o /usr/local/bin/odoo-verify
+          chmod +x /usr/local/bin/odoo-verify
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          pipx install pre-commit
+          pipx install whool
+      - name: Install what the modules need
+        env:
+          FOLDERS: ${{ needs.contract.outputs.folders }}
+        run: |
+          # In a copy: these tools write files next to the modules, and they would count as changes.
+          cp -r "$GITHUB_WORKSPACE" /tmp/dependencies
+          for folder in $FOLDERS; do
+            (cd "/tmp/dependencies/$folder" && whool init && ADDONS_DIR=. oca_install_addons)
+          done
+          echo "[options]" > "$ODOO_RC" # odoo-verify adds the folders of the repository
+          oca_wait_for_postgres
+      - name: Verify
+        run: odoo-verify --ci
+      - name: Write the review sheet
+        id: sheet
+        if: always()
+        run: |
+          odoo-verify sheet > /tmp/sheet.md || echo "### odoo-verify: it could not be verified. See the log." > /tmp/sheet.md
+          cat /tmp/sheet.md >> "$GITHUB_STEP_SUMMARY"
+          end="end-$(cat /proc/sys/kernel/random/uuid)"
+          { echo "sheet<<$end"; head -c 60000 /tmp/sheet.md; echo; echo "$end"; } >> "$GITHUB_OUTPUT"
+
+  # Can write in the pull request, so it runs nothing from it.
+  comment:
+    name: Comment
+    needs: verify
+    if: >-
+      always() && needs.verify.outputs.sheet && github.event_name == 'pull_request'
+      && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          SHEET: ${{ needs.verify.outputs.sheet }}
+          COMMENTS: repos/${{ github.repository }}/issues
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          mark="<!-- odoo-verify -->"
+          body="$(printf '%s\n%s' "$mark" "$SHEET")"
+          previous="$(gh api --paginate "$COMMENTS/$NUMBER/comments" --jq ".[]
+            | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$mark\"))) | .id" | head -n 1)"
+          if [ -n "$previous" ]; then
+            gh api -X PATCH "$COMMENTS/comments/$previous" -f body="$body" --silent
+          else
+            gh api "$COMMENTS/$NUMBER/comments" -f body="$body" --silent
+          fi

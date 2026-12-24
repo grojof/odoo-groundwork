@@ -5,6 +5,7 @@
     odoo-verify --quick             format, versions and the tests of the changed modules
     odoo-verify init --hosting ...  create odoo-project.toml
     odoo-verify where               where the exact Odoo source, add-ons and database server are
+    odoo-verify sheet               the last result in Markdown, for the pull request
     odoo-verify clean               drop the databases this command created
 
 Exit status: 0 verified, 1 the change has a problem, 2 it could not be verified.
@@ -27,6 +28,7 @@ import sys
 import tempfile
 import time
 import traceback
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -49,6 +51,11 @@ OPTIONAL = {"modules": ["."], "accepted_loss": []}
 PREFIX = "odoo_verify_"
 TEMPLATES_KEPT = 6
 MANIFEST = "__manifest__.py"
+ANSWER = "odoo-verify answers "
+OPERATIONS = {"r": "read", "u": "write", "c": "create", "d": "delete"}
+EVERYONE = "everyone"
+# Code that acts without the permissions of the user.
+ELEVATED = re.compile(r"\.sudo\((?!\s*False)|\.with_user\([^)]*(SUPERUSER_ID|\b1\b)")
 # Files that an installed database never reads.
 DOCS = re.compile(r"^(tests|readme|static/description)/|^README|\.md$")
 LOG_LINE = re.compile(r"^\d{4}-\d\d-\d\d [\d:,]+ \d+ (\w+) \S+ (\S+?): (.*)")
@@ -222,6 +229,17 @@ class Change:
                             (m for m, files in self.by_module.items() if not all(DOCS.search(f) for f in files)
                              or any(f.startswith("tests/") for f in files)))
 
+    def mentions(self, text):
+        """Whether a changed Python file has this text, now or before."""
+        for name in self.files:
+            if name.endswith(".py") and "/tests/" not in name:
+                path = self.root / name
+                if path.is_file() and text in path.read_text(encoding="utf-8"):
+                    return True
+                if text in run(["git", "-C", self.root, "show", f"{self.base}:{name}"]).stdout:
+                    return True
+        return False
+
     def old_manifest(self, module):
         path = (self.modules[module][0] / MANIFEST).relative_to(self.root.resolve()).as_posix()
         done = run(["git", "-C", self.root, "show", f"{self.base}:{path}"])
@@ -377,17 +395,32 @@ class Databases:
         for name in self.own:
             self.drop(name)
 
-    def odoo(self, name, addons, label, *args):
+    def configuration(self, folder, addons):
         lines = {
             "addons_path": ",".join(map(str, addons)), "data_dir": self.data, "server_wide_modules": self.host.wide,
             "http_interface": "127.0.0.1", "workers": 0, "max_cron_threads": 0,
             "smtp_server": "127.0.0.1", "smtp_port": 1,  # nothing listens there: no mail leaves
             **{f"db_{key}": value for key, value in self.host.db.items()},
         }
+        config = Path(folder) / "odoo.conf"
+        config.touch(mode=0o600)
+        config.write_text("[options]\n" + "".join(f"{key} = {value}\n" for key, value in lines.items()))
+        return config
+
+    def ask(self, name, addons, script):
+        """What a script answers, in JSON, inside `odoo shell`."""
         with tempfile.TemporaryDirectory() as folder:
-            config = Path(folder) / "odoo.conf"
-            config.touch(mode=0o600)
-            config.write_text("[options]\n" + "".join(f"{key} = {value}\n" for key, value in lines.items()))
+            command = [*self.host.command, "shell", "-c", self.configuration(folder, addons), "-d", name]
+            done = subprocess.run([str(c) for c in command], input=script, capture_output=True, text=True, env=self.host.env,
+                                  cwd=folder)
+        answers = [line.removeprefix(ANSWER) for line in done.stdout.splitlines() if line.startswith(ANSWER)]
+        if not answers:
+            raise ValueError(done.stderr.strip()[-600:])
+        return json.loads(answers[-1])
+
+    def odoo(self, name, addons, label, *args):
+        with tempfile.TemporaryDirectory() as folder:
+            config = self.configuration(folder, addons)
             path = self.logs / f"{label}.log"
             for _attempt in range(5):
                 ports = ["--http-port", free_port(), "--gevent-port", free_port()]
@@ -506,7 +539,7 @@ def check_contract(contract, host, change, modules, report):
     return needed
 
 
-def check_format(change, report):
+def check_format(change, report, ci=False):
     root = change.root
     files = [name for name in change.files if (root / name).is_file()]
     if not (root / ".pre-commit-config.yaml").is_file():
@@ -529,7 +562,11 @@ def check_format(change, report):
     corrected = git(root, "diff", "--name-only", before, after).split() if before != after else []
     note = f"corrected: {', '.join(corrected)}" if corrected else ""
     if not done.returncode:
-        report.add("ok", "format", count(len(files), "file"), note)
+        if ci and corrected:  # the corrections are not in what was committed
+            report.add("FAIL", "format", f"{count(len(corrected), 'file')} without the format of the repository",
+                       "\n".join([*corrected, "Run odoo-verify on your machine, which corrects them, and commit them."]))
+        else:
+            report.add("ok", "format", count(len(files), "file"), note)
         return
     sections = re.split(r"^(?=.+?\.{3,}.*(?:Passed|Failed|Skipped)$)", done.stdout, flags=re.M)
     failed = [s.strip() for s in sections if re.match(r".+?\.{3,}.*Failed$", s.split("\n", 1)[0])]
@@ -565,6 +602,259 @@ def check_versions(contract, change, report):
         report.add("FAIL", "versions", problems[0], "\n".join(problems[1:]))
     else:
         report.add("ok", "versions", f"version_bump = {policy}")
+
+
+def new_elevated_lines(old, new):
+    """The lines of a file that skip the permissions of the user and were not in it before: [(number, line)]."""
+    known, found = Counter(line.strip() for line in old.splitlines()), []
+    for number, line in enumerate(new.splitlines(), 1):
+        line = line.strip()
+        if ELEVATED.search(line) and not line.startswith("#"):
+            if known[line]:
+                known[line] -= 1
+            else:
+                found.append((number, line))
+    return found
+
+
+def check_decisions(change, report):
+    """What no test can judge and is in the files."""
+    elevated, scripts, wanted = [], [], []
+    for name in change.names:
+        folder = change.modules[name][0].relative_to(change.root.resolve()).as_posix()
+        old = change.old_manifest(name)
+        for file in change.by_module.get(name, []):
+            path = change.root / folder / file
+            if not file.endswith(".py") or file.startswith("tests/") or not path.is_file():
+                continue
+            before = run(["git", "-C", change.root, "show", f"{change.base}:{folder}/{file}"]).stdout
+            elevated += [f"{folder}/{file}:{number}  {line}"
+                         for number, line in new_elevated_lines(before, path.read_text(encoding="utf-8"))]
+            if old and re.match(r"(migrations|upgrades)/", file):
+                scripts.append(f"{folder}/{file}")
+        if old:
+            now = change.modules[name][1]
+            more = sorted(set(now.get("depends", [])) - set(old.get("depends", [])))
+            libraries, known = ((m.get("external_dependencies") or {}).get("python", []) for m in (now, old))
+            more += [f"{library} (Python library)" for library in sorted(set(libraries) - set(known))]
+            wanted += [f"{name} now needs {', '.join(more)}"] if more else []
+    if elevated:
+        report.add("review", "sudo", f"{count(len(elevated), 'new line')} without the permissions of the user",
+                   "\n".join(elevated))
+    if scripts:
+        report.add("review", "migration", "this will run on the databases of the customers", "\n".join(scripts))
+    if wanted:
+        report.add("review", "depends", wanted[0], "\n".join(wanted[1:]))
+
+
+# --- access rights ------------------------------------------------------------------------------------
+
+
+class Rights:
+    """What each group may do, as the database of an installed Odoo has it."""
+
+    def __init__(self, models=(), names=None, includes=None, can=None, conditions=None):
+        self.models = set(models)
+        self.names = names or {}  # {group: its name}
+        self.includes = includes or {}  # {group: the groups it includes directly}
+        self.can = can or {}  # {(model, group): operations}
+        self.conditions = conditions or {}  # {external id: (model, groups, operations, domain)}
+
+    @classmethod
+    def read(cls, databases, name):
+        def external(model, column):
+            return f"(SELECT min(module || '.' || name) FROM ir_model_data WHERE model = '{model}' AND res_id = {column})"
+
+        groups = {row["id"]: row for row in databases.query(name, f"""
+            SELECT id, name->>'en_US' AS name, coalesce({external("res.groups", "g.id")}, 'group ' || id) AS xmlid
+              FROM res_groups g""")}
+        key = {number: row["xmlid"] for number, row in groups.items()} | {None: EVERYONE}
+        includes = {}
+        for row in databases.query(name, "SELECT gid, hid FROM res_groups_implied_rel"):
+            includes.setdefault(key[row["gid"]], set()).add(key[row["hid"]])
+        if databases.query(name, "SELECT to_regclass('ir_access') IS NOT NULL AS yes")[0]["yes"]:  # from 20.0
+            grants = """SELECT m.model, a.group_id AS "group", a.operation FROM ir_access a
+                          JOIN ir_model m ON m.id = a.model_id WHERE a.active AND a.group_id IS NOT NULL"""
+            conditions = f"""
+                SELECT {external("ir.access", "a.id")} AS xmlid, m.model, json_build_array(a.group_id) AS groups,
+                       a.operation, a.domain
+                  FROM ir_access a JOIN ir_model m ON m.id = a.model_id
+                 WHERE a.active AND (a.group_id IS NULL OR coalesce(a.domain, '') NOT IN ('', '[]'))"""
+        else:
+            letters = """concat(CASE WHEN a.perm_create THEN 'c' END, CASE WHEN a.perm_read THEN 'r' END,
+                                CASE WHEN a.perm_write THEN 'u' END, CASE WHEN a.perm_unlink THEN 'd' END) AS operation"""
+            grants = f"""SELECT m.model, a.group_id AS "group", {letters} FROM ir_model_access a
+                           JOIN ir_model m ON m.id = a.model_id WHERE a.active"""
+            conditions = f"""
+                SELECT {external("ir.rule", "a.id")} AS xmlid, m.model, a.domain_force AS domain, {letters},
+                       coalesce((SELECT json_agg(group_id) FROM rule_group_rel WHERE rule_group_id = a.id), '[null]') AS groups
+                  FROM ir_rule a JOIN ir_model m ON m.id = a.model_id WHERE a.active"""
+        can = {}
+        for row in databases.query(name, grants):
+            can.setdefault((row["model"], key[row["group"]]), set()).update(row["operation"])
+        rules = {row["xmlid"]: (row["model"], tuple(sorted(key[g] for g in row["groups"])), frozenset(row["operation"]),
+                                " ".join((row["domain"] or "[]").split()))
+                 for row in databases.query(name, conditions) if row["xmlid"]}
+        models = {row["model"] for row in databases.query(name, "SELECT model FROM ir_model")}
+        return cls(models, {row["xmlid"]: row["name"] for row in groups.values()}, includes, can, rules)
+
+    def included(self, group):
+        """Every group that this one includes, directly or not. Everyone's rights are also its own."""
+        found, pending = set(), [group]
+        while pending:
+            for other in self.includes.get(pending.pop(), ()):
+                if other not in found:
+                    found.add(other)
+                    pending.append(other)
+        return (found | {EVERYONE}) - {group}
+
+    def allowed(self, model, group):
+        return set().union(*(self.can.get((model, g), ()) for g in {group} | self.included(group)))
+
+
+def spell(operations):
+    return ", ".join(word for letter, word in OPERATIONS.items() if letter in operations)
+
+
+def access_changes(before, after):
+    """What changes between two databases, in sentences."""
+    def who(group):
+        name = after.names.get(group) or before.names.get(group)
+        return f"{name} ({group})" if name else group
+
+    def rule(condition):
+        model, groups, operations, domain = condition
+        return f"{', '.join(map(who, groups))}: {spell(operations)} {model} where {domain}"
+
+    lines, changes = [], {}
+    for group in sorted(after.names):
+        for others, verb in ((after.includes.get(group, set()) - before.includes.get(group, set()), "now includes"),
+                             (before.includes.get(group, set()) - after.includes.get(group, set()), "no longer includes")):
+            lines += [f"{who(group)} {verb} {who(other)}" for other in sorted(others)]
+    touched = {pair[0] for pair in before.can.keys() | after.can.keys() if before.can.get(pair) != after.can.get(pair)}
+    for model in sorted(touched & after.models):
+        for group in [EVERYONE, *sorted(after.names)]:
+            was, now = before.allowed(model, group), after.allowed(model, group)
+            # Not when it comes from a group that this one includes: that one is shown, or the inclusion is.
+            for part, side, verb in ((now - was, after, "can now"), (was - now, before, "can no longer")):
+                if part and not any(part <= side.allowed(model, other) for other in side.included(group)):
+                    changes.setdefault((group, verb, spell(part)), []).append(model)
+    lines += [f"{who(group)} {verb} {operations}: {', '.join(models)}" for (group, verb, operations), models in changes.items()]
+    for name in sorted(before.conditions.keys() | after.conditions.keys()):
+        was, now = before.conditions.get(name), after.conditions.get(name)
+        if was == now or (now or was)[0] not in after.models:
+            continue
+        lines += [f"rule {name} {'is new' if not was else 'changes' if now else 'disappears'}"]
+        lines += [f"  before  {rule(was)}"] if was else []
+        lines += [f"  now     {rule(now)}"] if now else []
+    return lines
+
+
+def check_access(before, after, report):
+    if lines := access_changes(before, after):
+        report.add("review", "access", "who can do what changes", "\n".join(lines))
+
+
+# --- who sees what ------------------------------------------------------------------------------------
+
+
+# Run by `odoo shell`. The groups of each field, and of each element of some views with those that inherit from them.
+SEEN = """
+import json
+fields = {f"field {model}.{name}": [[field.groups] if field.groups else []]
+          for model in env.registry for name, field in env[model]._fields.items()}
+elements = {}
+def walk(node, view, inside, above):
+    if not isinstance(node.tag, str):
+        return
+    groups = [*above, node.get("groups")] if node.get("groups") else above
+    name = node.get("name") or node.get("id") or node.get("string") or (node.get("class") if node.get("groups") else None)
+    if name:
+        elements.setdefault(f"{node.tag} {inside}{name} in {view}", []).append(groups)
+    if node.tag == "field" and name:
+        inside = f"{inside}{name} > "
+    for child in node:
+        walk(child, view, inside, groups)
+for xmlid in json.loads(VIEWS):
+    view = env.ref(xmlid, raise_if_not_found=False)
+    if view:
+        walk(view._get_combined_arch(), xmlid, "", [])
+print("\\n" + ANSWER + json.dumps({**fields, **elements}))
+"""
+GROUP_IN = {"ir_ui_view_group_rel": "group_id"} | dict.fromkeys(
+    ("ir_ui_menu_group_rel", "ir_act_window_group_rel", "ir_act_server_group_rel", "res_groups_report_rel"), "gid")
+RESTRICTED = (("menu", "ir.ui.menu", "ir_ui_menu", "ir_ui_menu_group_rel", "menu_id"),
+              ("view", "ir.ui.view", "ir_ui_view", "ir_ui_view_group_rel", "view_id"),
+              ("action", "ir.actions.act_window", "ir_act_window", "ir_act_window_group_rel", "act_id"),
+              ("action", "ir.actions.server", "ir_act_server", "ir_act_server_group_rel", "act_id"),
+              ("report", "ir.actions.report", "ir_act_report_xml", "res_groups_report_rel", "uid"))
+
+
+def restricted(databases, name):
+    """{menu, view or action: the groups that see it}"""
+    found = {}
+    for kind, model, table, relation, column in RESTRICTED:
+        for row in databases.query(name, f"""
+                SELECT min(d.module || '.' || d.name) AS xmlid, (
+                    SELECT string_agg(g.module || '.' || g.name, ',' ORDER BY g.module, g.name)
+                      FROM "{relation}" r JOIN ir_model_data g ON g.model = 'res.groups' AND g.res_id = r."{GROUP_IN[relation]}"
+                     WHERE r."{column}" = t.id) AS groups
+                  FROM "{table}" t JOIN ir_model_data d ON d.model = '{model}' AND d.res_id = t.id GROUP BY t.id"""):
+            found[f"{kind} {row['xmlid']}"] = [[row["groups"]] if row["groups"] else []]
+    return found
+
+
+def view_marks(databases, name):
+    """{view: (what identifies its content, the view that it is part of)}"""
+    rows = {row["id"]: row for row in databases.query(name, """
+        SELECT v.id, v.inherit_id, v.mode, md5(concat(v.arch_db::text, v.active, v.mode, v.priority)) AS mark,
+               (SELECT min(module || '.' || name) FROM ir_model_data WHERE model = 'ir.ui.view' AND res_id = v.id) AS xmlid
+          FROM ir_ui_view v""")}
+    found = {}
+    for row in rows.values():
+        whole = row
+        while whole["mode"] != "primary" and whole["inherit_id"] in rows:
+            whole = rows[whole["inherit_id"]]
+        found[row["xmlid"]] = (row["mark"], whole["xmlid"])
+    return found
+
+
+def visibility_changes(before, after, names):
+    """What already existed and other people see now, in sentences."""
+    def people(alternatives):
+        def group(text):
+            text = text.strip()
+            plain = text.removeprefix("!")
+            return ("not " if text != plain else "") + (f"{names[plain]} ({plain})" if plain in names else plain)
+
+        said = [" and also ".join(" or ".join(map(group, part.split(","))) for part in groups) or EVERYONE
+                for groups in sorted(alternatives)]
+        return "; ".join(dict.fromkeys(said))
+
+    lines = []
+    for thing in sorted(before.keys() & after.keys()):
+        was, now = ({tuple(groups) for groups in side[thing]} for side in (before, after))
+        if was != now:
+            lines += [thing, f"  before  {people(was)}", f"  now     {people(now)}"]
+    return lines
+
+
+def check_visibility(change, databases, before, fresh, old_path, new_path, names, report):
+    was, now = restricted(databases, before), restricted(databases, fresh)
+    marks, marks_now = view_marks(databases, before), view_marks(databases, fresh)
+    changed = [name for name in marks.keys() | marks_now.keys() if marks.get(name) != marks_now.get(name)]
+    views = sorted({side[name][1] for side in (marks, marks_now) for name in changed if name in side} - {None})
+    if views or change.mentions("groups="):
+        script = f"ANSWER = {ANSWER!r}\nVIEWS = {json.dumps(views)!r}\n{SEEN}"
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                old = pool.submit(databases.ask, before, old_path, script)
+                now |= databases.ask(fresh, new_path, script)
+                was |= old.result()
+        except ValueError as error:
+            report.add("review", "visible", "NOT checked who sees each field and button", str(error))
+    if lines := visibility_changes(was, now, names):
+        report.add("review", "visible", "who sees what changes", "\n".join(lines))
 
 
 # --- checks with a database ---------------------------------------------------------------------------
@@ -715,6 +1005,7 @@ def check_databases(contract, host, change, modules, needed, quick, databases, r
     with tempfile.TemporaryDirectory(prefix="odoo-verify-") as folder, ThreadPoolExecutor(2) as pool:
         fresh = databases.clone(template, "new")
         before = databases.clone(template, "old") if old else None
+        nothing = Rights.read(databases, fresh) if not old and not quick else None
         tests = pool.submit(databases.odoo, fresh, new_path, "tests", *install, ",".join(change.names),
                             "--test-tags", ",".join(f"/{m}" for m in change.names))
         previous = None
@@ -743,10 +1034,16 @@ def check_databases(contract, host, change, modules, needed, quick, databases, r
             related = pool.submit(databases.odoo, databases.clone(fresh, "dependents"), new_path, "dependents", *install,
                                   ",".join(dependents), "--test-tags", ",".join(f"/{m}" for m in dependents))
         if not old:
+            check_access(nothing, Rights.read(databases, fresh), report)
             report.add("ok", "upgrade", "nothing to upgrade: the changed modules are new")
         elif previous.result().failed:
-            report.add("review", "upgrade", f"NOT checked: {change.base[:10]} cannot be installed", previous.result().summary(1))
+            report.add("review", "upgrade", f"NOT checked, nor who can do what: {change.base[:10]} cannot be installed",
+                       previous.result().summary(1))
         else:
+            rights = Rights.read(databases, fresh)
+            check_access(Rights.read(databases, before), rights, report)
+            old_path = host.addons(change, Path(folder))
+            check_visibility(change, databases, before, fresh, old_path, new_path, rights.names, report)
             check_upgrade(contract, change, databases, fresh, before, new_path, old, report)
         if related:
             check_tests("dependents", related.result(), dependents, report)
@@ -794,7 +1091,7 @@ def verify(args):
         return 0
     names = ", ".join(change.names) or "none"
     print(f"{count(len(change.names), 'module')} to verify against {change.base[:10]}: {names}", flush=True)
-    check_format(change, report)
+    check_format(change, report, args.ci)
     tree = tree_id(root)
     if change.names:
         change = Change(root, contract, change.base, args.all)  # the hooks may have corrected files
@@ -802,11 +1099,13 @@ def verify(args):
         modules = find_modules(host.addons(change))
         needed = check_contract(contract, host, change, modules, report)
         check_versions(contract, change, report)
+        if not args.quick:
+            check_decisions(change, report)
         for name in change.removed:
             report.add("review", "removed", f"{name} is no longer in the repository: uninstall it where it is installed")
         if not any(row["state"] == "FAIL" and row["check"] == "contract" for row in report.rows):
             local = host.db_host in ("", "localhost", "127.0.0.1", "::1") or host.db_host.startswith("/")
-            if not local and not args.allow_remote_db:
+            if not local and not args.allow_remote_db and not args.ci:
                 raise Stop(f"PostgreSQL is on another machine ({host.db_host}). If it is only for tests: --allow-remote-db")
             shutil.rmtree(state / "logs", ignore_errors=True)
             (state / "logs").mkdir()
@@ -817,7 +1116,8 @@ def verify(args):
                 databases.close()
     if tree_id(root) != tree:
         report.add("FAIL", "files", "they changed during the verification: run it again")
-    result = {"passed": not report.failed, "full": not args.quick, "tree": tree, "base": change.base, "checks": report.rows}
+    result = {"passed": not report.failed, "full": not args.quick, "tree": tree, "base": change.base, "modules": change.names,
+              "checks": report.rows}
     (state / "report.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
     verdict = "FAILED" if report.failed else "passed, but this was only the quick check" if args.quick else "VERIFIED"
     print(f"{verdict} in {time.monotonic() - started:.0f} s")
@@ -833,6 +1133,7 @@ GUIDE = """
 - Before you say that a change is finished, run `odoo-verify`. While you work, `odoo-verify --quick`. It can take several
   minutes: give the command a timeout of 10 minutes.
 - Fix what fails, or explain it to the person. Show them the `review` lines. Only a person adds to `accepted_loss`.
+- If you open a pull request, put the output of `odoo-verify sheet` in its description.
 """
 
 
@@ -877,6 +1178,34 @@ def where(args):
     return 0
 
 
+def points(rows):
+    """Lines of a result, as a Markdown list."""
+    lines = []
+    for row in rows:
+        lines.append(f"- **{'FAIL ' if row['state'] == 'FAIL' else ''}{row['check']}**: {row['text']}")
+        if row["detail"]:  # as code: GitHub would take an @ in it for a person
+            lines += ["  ```text", *(f"  {line}" for line in row["detail"].replace("`" * 3, "").splitlines()), "  ```"]
+    return lines
+
+
+def sheet(args):
+    root = repository(Path.cwd())
+    path = state_folder(root) / "report.json"
+    report = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if not report.get("full") or report["tree"] != tree_id(root):
+        raise Stop("There is no full verification of the current files. Run odoo-verify first.")
+    rows = report["checks"]
+    listed = points(row for row in rows if row["state"] == "review")
+    print(f"### odoo-verify: {'VERIFIED' if report['passed'] else 'FAILED'}\n")
+    print(f"{', '.join(report['modules'])}, compared with `{report['base'][:10]}`\n")
+    for row in rows:
+        if row["state"] == "FAIL":
+            print("\n".join(points([row])) + "\n")
+    print("\n".join(["**A person must look at this:**\n", *listed] if listed else ["Nothing special for a person to look at."]))
+    print("\n**Checked:** " + "; ".join(f"{row['check']} ({row['text']})" for row in rows if row["state"] == "ok"))
+    return 0
+
+
 def clean(args):
     root = repository(Path.cwd())
     contract = load_contract(root)
@@ -908,7 +1237,15 @@ def hook(args):
         state, tree = state_folder(root), tree_id(root)
         path = state / "report.json"
         report = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-        if not change.names or (report.get("passed") and report.get("full") and report.get("tree") == tree):
+        if not change.names:
+            continue
+        if report.get("passed") and report.get("full") and report.get("tree") == tree:
+            shown, listed = state / "shown", points(row for row in report.get("checks", []) if row["state"] == "review")
+            if listed and not (shown.is_file() and shown.read_text() == tree):
+                shown.write_text(tree)
+                text = "\n".join(["Verified by odoo-verify. Before you accept the change, look at this:", *listed])
+                print(json.dumps({"systemMessage": re.sub(r"\*\*|\n +```(text)?", "", text)[:9000]}))  # Claude Code admits 10,000
+                return 0
             continue
         asked = state / "asked"
         if event.get("stop_hook_active") or (asked.is_file() and asked.read_text() == tree):
@@ -925,13 +1262,14 @@ def hook(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", nargs="?", default="verify", choices=["verify", "init", "where", "clean", "hook"])
+    parser.add_argument("command", nargs="?", default="verify", choices=["verify", "init", "where", "sheet", "clean", "hook"])
     parser.add_argument("--quick", action="store_true", help="skip the dependents and the upgrade")
     parser.add_argument("--base", metavar="REV", help="compare with this revision instead of the branch of the contract")
     parser.add_argument("--all", action="store_true", help="verify every module, changed or not")
     parser.add_argument("--odoo", metavar="COMMAND", help='how to start Odoo: "<python> <odoo-bin>", or its script')
     parser.add_argument("--config", metavar="FILE", help="Odoo configuration with the add-ons path and the connection")
     parser.add_argument("--allow-remote-db", action="store_true", help="accept a PostgreSQL on another machine")
+    parser.add_argument("--ci", action="store_true", help="fail if a hook corrects a file, and accept any PostgreSQL")
     parser.add_argument("--hosting", choices=REQUIRED["hosting"], help="init: where the project runs")
     parser.add_argument("--series", help="init: which Odoo, when the workspace has several")
     args = parser.parse_args()

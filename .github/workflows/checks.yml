@@ -1,0 +1,79 @@
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      matrix:
+        python: ["3.10", "3.12"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uvx --python ${{ matrix.python }} --with pytest python -m pytest -q tests/test_odoo_verify.py
+      - run: uvx ruff check .
+
+  specs:
+    name: Specifications
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: npx --yes @fission-ai/openspec@2.2.0 validate --all --strict
+
+  odoo:
+    name: Odoo ${{ matrix.series }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { series: "18.0", python: "py3.10", postgres: "12" }
+          - { series: "19.0", python: "py3.10", postgres: "13" }
+          - { series: "20.0", python: "py3.12", postgres: "16" }
+    container: ghcr.io/oca/oca-ci/${{ matrix.python }}-odoo${{ matrix.series }}:latest
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: odoo
+          POSTGRES_PASSWORD: odoo
+          POSTGRES_DB: odoo
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python -m venv /tmp/tests && /tmp/tests/bin/pip install -q pytest pytest-xdist
+      - run: oca_wait_for_postgres
+      - run: ODOO_BIN="$(command -v odoo)" /tmp/tests/bin/python -m pytest -q -n 3 tests/test_with_odoo.py
+
+  passed:
+    name: All checks
+    needs: [unit, specs, odoo]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for result in $RESULTS; do [ "$result" = success ] || exit 1; done

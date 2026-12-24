@@ -53,7 +53,9 @@ It looks at the modules that differ from the main branch, committed or not.
 | `dependents` | The tests of a module of the repository that depends on them fail |
 | `upgrade` | A database with the previous version cannot be upgraded, or stored data is lost |
 
-[Reading the result](results.md) explains each message.
+The full check also lists what a person must decide: access rights that change, new `sudo()`, migrations and new
+dependencies. It compares the access rights in a database with the previous code and another with the new one, with the
+groups that include others. [Reading the result](results.md) explains each message.
 
 `format` does not run `oca-gen-addon-readme`, [as the CI of the OCA does not](https://github.com/OCA/oca-addons-repo-template).
 There, a bot writes the README after the merge. Without that bot, after you change `readme/` run
@@ -67,6 +69,7 @@ There, a bot writes the README after the merge. Without that bot, after you chan
 | `odoo-verify --quick` | Without `dependents` and `upgrade`. It is for working, not for finishing |
 | `odoo-verify init --hosting <where>` | Creates the contract and the section of `AGENTS.md` |
 | `odoo-verify where` | Shows which Odoo, configuration and modules it uses |
+| `odoo-verify sheet` | Prints the last result in Markdown, for the pull request |
 | `odoo-verify clean` | Deletes the databases that it keeps to go faster |
 
 | Option | What it does |
@@ -95,6 +98,7 @@ The exit status is 0 if verified, 1 if the change has a problem, and 2 if it cou
 ## What it does not prove
 
 - That the change does what was asked, unless its tests say so.
-- That access rights are right, or that the code is fast with real data.
+- That access rights are right: it shows which ones change, except those of views, menus and fields (`groups=`).
+- That the code is fast with real data.
 - That a migration works with the customer's data: the upgrade uses demo data.
 - That data moved to another model is safe. It is reported as lost, and a person must look.

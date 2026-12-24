@@ -42,8 +42,16 @@ it by itself.
 
 ## What to do with a review
 
+The plugin shows these lines when Claude finishes. `odoo-verify sheet` prints them for the pull request.
+
 | It says | Why it matters |
 |---|---|
+| **access** `… can now …`, `… can no longer …` | Who can do what changes. `User (sale.group_user) can now delete: sale.order` means that everyone in that group, and in the groups that include it, can delete orders. Check that it is what was asked |
+| **access** `everyone can now …` | Also visitors without an account. It is rarely right |
+| **access** `rule … changes` | Which records each group reaches: only their own, those of their team, all of them |
+| **sudo** `… without the permissions of the user` | That line does something the user may not be allowed to do. It must act only on what the user can already reach |
+| **migration** `this will run on the databases of the customers` | It is tested with demo data. Try it on a copy of a real database |
+| **depends** `… now needs …` | Another module or library must be installed too |
 | `no tests in …` | Nothing proves that this module does what it should. Ask for a test, or try it by hand |
 | `NOT checked` or `NOT tested` | That part has not been proved. The line says what was missing |
 | `… from Odoo` with warnings | Odoo complains but keeps working. Often it is something that a later version will no longer accept |
@@ -56,8 +64,8 @@ it by itself.
 `odoo-verify` does not know what you wanted. Look at these four things:
 
 1. **It does what you asked.** Try it in Odoo, or check that its tests describe your case.
-2. **Who can do what.** Changes in `security/`, and each new `sudo()` in the code, which skips the permissions of the
-   user.
+2. **Who can do what.** Read the `access` and `sudo` lines. Not everything is there: a button, a menu or a field can also
+   be shown to other people with `groups=` in a view.
 3. **Only what you asked.** If there are files you did not expect, ask why.
 4. **Migrations.** The upgrade is tested with Odoo's demo data. Try it first on a copy of the customer's database.
 
