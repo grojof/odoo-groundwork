@@ -143,6 +143,16 @@ def test_the_state_of_the_files_does_not_touch_the_index(repo):
     assert ov.tree_id(repo) == clean
 
 
+def test_when_pre_commit_cannot_run_it_says_why(repo, tmp_path, monkeypatch):
+    write(repo, {".pre-commit-config.yaml": "repos: []\n", "sale_a/models/a.py": "A = 2\n"})
+    write(tmp_path, {"bin/pre-commit": "#!/bin/sh\necho 'An error has occurred: no node'\nexit 3\n"})
+    (tmp_path / "bin/pre-commit").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}/bin", prepend=":")
+    report = ov.Report()
+    ov.check_format(change_of(repo), report)
+    assert report.rows[0]["text"] == "pre-commit cannot run" and "no node" in report.rows[0]["detail"]
+
+
 def test_what_python_writes_next_to_the_code_is_not_a_change(repo):
     files, tree = ov.changed_files(repo, "HEAD"), ov.tree_id(repo)
     write(repo, {"sale_a/__pycache__/x.pyc": "1", "sale_a/models/__pycache__/x.pyc": "1", "__pycache__/x.pyc": "1"})

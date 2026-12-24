@@ -575,8 +575,8 @@ def check_format(change, report, ci=False):
     sections = re.split(r"^(?=.+?\.{3,}.*(?:Passed|Failed|Skipped)$)", done.stdout, flags=re.M)
     failed = [s.strip() for s in sections if re.match(r".+?\.{3,}.*Failed$", s.split("\n", 1)[0])]
     detail = "\n".join("\n".join(section.splitlines()[:25]) for section in failed)
-    detail = "\n".join(filter(None, [note, detail or done.stderr[-600:]]))
-    report.add("FAIL", "format", f"{count(len(failed), 'hook')} failed", detail)
+    detail = "\n".join(filter(None, [note, detail or (done.stdout + done.stderr).strip()[-2000:]]))
+    report.add("FAIL", "format", f"{count(len(failed), 'hook')} failed" if failed else "pre-commit cannot run", detail)
 
 
 def version(text, series):
